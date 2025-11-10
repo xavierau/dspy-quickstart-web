@@ -1,5 +1,10 @@
 # Quick Start Guide
 
+## Prerequisites
+
+- Python 3.13 or higher
+- UV package manager (installed automatically by setup.sh)
+
 ## Installation
 
 ```bash
@@ -83,14 +88,28 @@ curl http://localhost:8000/health
 # List models
 curl http://localhost:8000/v1/models
 
-# Test chat completion
+# Test chat completion (OpenAI-compatible endpoint)
 curl http://localhost:8000/v1/chat/completions \
   -H "Content-Type: application/json" \
   -d '{
     "model": "gpt-4o-mini",
     "messages": [{"role": "user", "content": "Hello!"}]
   }'
+
+# Test streaming
+curl http://localhost:8000/v1/chat/completions \
+  -H "Content-Type: application/json" \
+  -d '{
+    "model": "gpt-4o-mini",
+    "messages": [{"role": "user", "content": "Hello!"}],
+    "stream": true
+  }'
 ```
+
+**Note**: The API is fully OpenAI-compatible, meaning you can use it as a drop-in replacement with:
+- OpenAI SDK
+- LangChain
+- Any tool expecting OpenAI API format
 
 ### 2. Run Tests
 
@@ -157,6 +176,8 @@ value = settings.my_new_setting
 1. Edit `http/app/services/llm.py`
 2. Add provider-specific methods
 3. Update the routing logic in `generate_completion()`
+4. Use official OpenAI types from `openai.types.chat` for compatibility
+5. See `docs/OPENAI_TYPES.md` for detailed guidance on working with types
 
 ### Add Console Commands
 
@@ -235,14 +256,22 @@ pytest -vv
 
 ## Resources
 
+### External Documentation
 - [FastAPI Documentation](https://fastapi.tiangolo.com/)
 - [Pydantic Documentation](https://docs.pydantic.dev/)
 - [Typer Documentation](https://typer.tiangolo.com/)
 - [UV Documentation](https://github.com/astral-sh/uv)
 - [ChatUI Documentation](https://github.com/huggingface/chat-ui)
+- [OpenAI API Reference](https://platform.openai.com/docs/api-reference)
+
+### Project Documentation
+- `docs/OPENAI_TYPES.md` - Guide to using official OpenAI types
+- `CHANGELOG.md` - Project version history and changes
+- `README.md` - Comprehensive project overview
 
 ## Getting Help
 
 - Check `make help` for available commands
 - Review the main [README.md](README.md)
-- Check the [ChatUI README](chatui/README.md)
+- See [docs/OPENAI_TYPES.md](docs/OPENAI_TYPES.md) for working with OpenAI types
+- Check the [ChatUI README](chatui/README.md) for web interface setup

@@ -295,6 +295,234 @@ This skeleton is ideal for:
 
 ## Extending the Skeleton
 
+### Add a Custom LLM Provider (ICompletionService)
+
+The skeleton uses a clean interface-based architecture for LLM providers. You can easily add support for any LLM provider by implementing the `ICompletionService` interface.
+
+#### 1. Create Your Service Class
+
+Create a new file in `http/app/services/completions/`. This example shows how to integrate a **DSPy module** as a completion service:
+
+```python
+# http/app/services/completions/DSpyService.py
+from typing import AsyncGenerator
+import dspy
+from openai.types.chat import ChatCompletionMessageParam
+from .interface import ICompletionService, ModelInfo
+
+
+class DSpyAgentModule(dspy.Module):
+    """Custom DSPy module for chat completions."""
+
+    def __init__(self):
+        super().__init__()
+        # Define your DSPy predictors
+        self.chat = dspy.ChainOfThought("question -> answer")
+
+    async def aforward(self, question: str, **kwargs):
+        """
+        Async forward pass for the DSPy module.
+
+        Args:
+            question: User's question
+            **kwargs: Additional parameters
+
+        Returns:
+            DSPy Prediction with answer
+        """
+        return await self.chat.acall(question=question)
+
+
+class DSpyService(ICompletionService):
+    """Service integrating DSPy modules for LLM completions."""
+
+    def __init__(self, api_key: str, model: str = "gpt-4o-mini") -> None:
+        """
+        Initialize DSPy service.
+
+        Args:
+            api_key: OpenAI API key (DSPy uses OpenAI under the hood)
+            model: Model identifier for DSPy LM
+        """
+        # Configure DSPy with the language model
+        self.lm = dspy.LM(f"openai/{model}", api_key=api_key)
+        dspy.settings.configure(lm=self.lm)
+
+        # Initialize your DSPy module
+        self.agent = DSpyAgentModule()
+
+        # Create streaming version
+        self.streaming_agent = dspy.streamify(
+            self.agent,
+            stream_listeners=[
+                dspy.streaming.StreamListener(signature_field_name="answer")
+            ],
+        )
+
+    @property
+    def provider_name(self) -> str:
+        """Return provider identifier."""
+        return "dspy"
+
+    def list_available_models(self) -> list[ModelInfo]:
+        """
+        List available DSPy-powered models.
+
+        Returns:
+            List of ModelInfo objects
+        """
+        return [
+            ModelInfo(
+                model_id="dspy-agent-cot",
+                provider=self.provider_name,
+                description="DSPy Chain-of-Thought reasoning agent",
+                capabilities=["chat", "completion", "streaming", "reasoning"],
+            ),
+        ]
+
+    def _convert_messages_to_question(
+        self, messages: list[ChatCompletionMessageParam]
+    ) -> str:
+        """
+        Convert OpenAI message format to question string for DSPy.
+
+        Args:
+            messages: OpenAI-format chat messages
+
+        Returns:
+            Formatted question string
+        """
+        # Extract the last user message as the question
+        # You can customize this to include conversation history
+        for message in reversed(messages):
+            if message.get("role") == "user":
+                return str(message.get("content", ""))
+        return ""
+
+    async def generate_completion(
+        self,
+        messages: list[ChatCompletionMessageParam],
+        model: str,
+        temperature: float = 0.7,
+        max_tokens: int | None = None,
+    ) -> str:
+        """
+        Generate completion using DSPy module.
+
+        Args:
+            messages: OpenAI-format chat messages
+            model: Model identifier
+            temperature: Sampling temperature
+            max_tokens: Maximum tokens to generate
+
+        Returns:
+            Generated text completion
+        """
+        question = self._convert_messages_to_question(messages)
+
+        # Use DSPy's async call
+        prediction = await self.agent.acall(question=question)
+
+        return prediction.answer
+
+    async def generate_completion_stream(
+        self,
+        messages: list[ChatCompletionMessageParam],
+        model: str,
+        temperature: float = 0.7,
+        max_tokens: int | None = None,
+    ) -> AsyncGenerator[str, None]:
+        """
+        Stream completion using DSPy module.
+
+        Args:
+            messages: Chat messages
+            model: Model identifier
+            temperature: Sampling temperature
+            max_tokens: Maximum tokens to generate
+
+        Yields:
+            Text chunks as they are generated
+        """
+        question = self._convert_messages_to_question(messages)
+
+        # Stream output from DSPy module
+        output_stream = self.streaming_agent(question=question)
+
+        async for chunk in output_stream:
+            if isinstance(chunk, dspy.streaming.StreamResponse):
+                # Yield token chunks
+                yield chunk.chunk
+            elif isinstance(chunk, dspy.Prediction):
+                # Final prediction received - streaming complete
+                pass
+```
+
+**Key Points:**
+- Implements async methods using `acall()` and `aforward()`
+- Uses `dspy.streamify()` with `StreamListener` for streaming support
+- Converts OpenAI message format to DSPy's expected format
+- Wraps DSPy modules to match the `ICompletionService` interface
+
+#### 2. Register Your Service
+
+Update `http/app/services/llm.py` to include your DSPy service:
+
+```python
+from .completions.DSpyService import DSpyService
+
+class LLMService:
+    def __init__(self):
+        # ... existing providers ...
+
+        # Add DSPy service
+        if settings.openai_api_key:  # DSPy uses OpenAI under the hood
+            self.dspy_service = DSpyService(
+                api_key=settings.openai_api_key,
+                model=settings.dspy_model or "gpt-4o-mini"
+            )
+            self.services["dspy"] = self.dspy_service
+```
+
+#### 3. Add Configuration
+
+Add environment variables to `.env`:
+
+```bash
+# DSPy Configuration
+DSPY_MODEL=gpt-4o-mini
+```
+
+Update `http/app/config.py`:
+
+```python
+class Settings(BaseSettings):
+    # ... existing settings ...
+
+    # DSPy configuration
+    dspy_model: str = "gpt-4o-mini"
+```
+
+#### 4. Update Model Routing
+
+In `http/app/services/llm.py`, add routing logic for DSPy models:
+
+```python
+def _get_service_for_model(self, model: str) -> ICompletionService:
+    """Route model requests to the appropriate service."""
+    if model.startswith("dspy-"):
+        return self.dspy_service
+    # ... existing routing logic ...
+```
+
+#### Reference Implementation
+
+See these files for complete examples:
+- Interface: `http/app/services/completions/interface.py:47`
+- OpenAI Implementation: `http/app/services/completions/OpenAiService.py:11`
+- Google Implementation: `http/app/services/completions/GoogleAiService.py`
+- Service Integration: `http/app/services/llm.py`
+
 ### Add a New Router
 
 1. Create `http/app/routers/your_router.py`
@@ -306,13 +534,6 @@ from .routers import your_router
 
 app.include_router(your_router.router)
 ```
-
-### Add a New LLM Provider
-
-1. Extend `http/app/services/llm.py`
-2. Add provider-specific methods
-3. Update model routing logic
-4. Add configuration in `http/app/config.py`
 
 ### Add Console Commands
 

@@ -64,3 +64,11 @@ logs/
 *.db
 *.sqlite
 *.sqlite3
+
+# Development Documentation
+debugging_journals/
+docs/
+
+# Summary Files
+PROJECT_SUMMARY.md
+UPDATE_SUMMARY.md
